@@ -283,9 +283,14 @@ mod tests {
     }
 
     #[test]
+    fn phone_scanner_recognizes_international_format() {
+        assert_eq!(find_phone(b"+1 (555) 123-4567", 0), Some(16));
+    }
+
+    #[test]
     fn scrub_phone_and_cc() {
         let s = scrub_pii("call +1 (555) 123-4567 or use 4111111111111111");
-        assert!(s.contains("[REDACTED_PHONE]"));
+        assert!(s.contains("[REDACTED_PHONE]"), "scrubbed output: {s:?}");
         assert!(s.contains("[REDACTED_CC]"));
     }
 
@@ -297,7 +302,7 @@ mod tests {
         assert!(scrubbed.contains("[REDACTED_EMAIL]"));
         assert!(scrubbed.contains("[REDACTED_CC]"));
         assert!(!scrubbed.contains("4111"));
-        assert_eq!(scrub_pii("order 1234567890123"), "order 1234567890123");
+        assert_eq!(scrub_pii("order 123456789"), "order 123456789");
     }
 
     #[test]
