@@ -1,34 +1,26 @@
 # tokengate
 
-**AI/LLM proxy with precise token accounting, rate limits and PII filtering.**
+**An in-process Rust request quota gate and heuristic PII scrubber.**
 
-Pure Rust · Zero dependencies · Crash-safe by construction
+Zero runtime dependencies. No model-provider integration, network server, persistence layer, or tokenizer is bundled.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+## What it does
 
----
+- Per-user request-per-minute (RPM) and token-per-minute (TPM) limits
+- Reservation flow: reserve an estimated token count, then commit actual usage or release the reservation
+- Monotonic fixed 60-second windows; old user buckets are cleared when the window advances
+- Heuristic redaction for common email addresses, phone-number formats, and Luhn-valid 13–19 digit card numbers
+- No regex crate or other runtime dependency
 
-## The problem it solves
+## What it does not do
 
-Teams burning money on OpenAI / Anthropic / Claude usually lose budget because of:
+- It is not a token-bucket algorithm: quotas use fixed windows measured from the gate's creation time.
+- It does not count tokens itself. The caller supplies estimates and actual usage from the provider's response.
+- It is not a proxy, API gateway, distributed limiter, or persistent budget ledger.
+- State is process-local. Multiple instances do not coordinate quotas.
+- PII detection is heuristic, not a compliance-grade DLP system. It can miss unusual formats and may redact ordinary digit sequences that resemble phone numbers. Do not use it as the only protection for sensitive data.
 
-- runaway agents and infinite retry loops
-- missing or soft RPM / TPM limits
-- PII (emails, phones, cards) leaking into prompts and logs
-- no per-user or per-tenant isolation
-
-`tokengate` is a tiny, embeddable gate you put in front of any LLM call.
-
-## Features
-
-| Feature | Description |
-|---------|-------------|
-| **Exact accounting** | `reserve` → call model → `commit` actual tokens |
-| **Token-bucket limits** | RPM + TPM per user / tenant |
-| **PII redaction** | email, phone, credit-card patterns (no regex crate) |
-| **Idempotency-ready** | reservation IDs for safe retries |
-| **Zero dependencies** | only `std` |
-| **Embeddable** | library, not a separate process |
+A reservation committed after its 60-second window expires is ignored because its accounting bucket has already been discarded. If actual usage exceeds the reservation, the overage is recorded; subsequent reservations are denied once the TPM limit is reached.
 
 ## Quick start
 
@@ -40,56 +32,29 @@ tokengate = { git = "https://github.com/vantacorehq/tokengate" }
 ```rust
 use tokengate::{Gate, Limit};
 
-fn main() {
-    let mut gate = Gate::new(Limit {
-        rpm: 60,
-        tpm: 100_000,
-        max_tokens_per_request: 8_000,
-    });
+let mut gate = Gate::new(Limit {
+    rpm: 60,
+    tpm: 100_000,
+    max_tokens_per_request: 8_000,
+});
 
-    // 1. Reserve before the expensive call
-    let reservation = gate.reserve("user_42", 1_200)
-        .expect("rate limit exceeded");
+let reservation = gate.reserve("tenant-42", 1_200)?;
+/* call the model and read provider-reported usage */
+gate.commit(reservation, 980);
 
-    // 2. Call your model (OpenAI, Anthropic, local…)
-    // let response = call_llm(...);
-
-    // 3. Commit real usage
-    gate.commit(reservation, 980);
-
-    // Bonus: scrub PII from any string
-    let clean = tokengate::scrub_pii("email me at alice@example.com or +1-555-123-4567");
-    assert!(clean.contains("[REDACTED_EMAIL]"));
-    assert!(clean.contains("[REDACTED_PHONE]"));
-}
+let redacted = tokengate::scrub_pii("contact alice@example.com");
+assert!(redacted.contains("[REDACTED_EMAIL]"));
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-## API surface
+## Validation
 
-```rust
-pub struct Limit {
-    pub rpm: u32,
-    pub tpm: u32,
-    pub max_tokens_per_request: u32,
-}
-
-impl Gate {
-    pub fn new(limit: Limit) -> Self;
-    pub fn reserve(&mut self, user: &str, estimated: u32) -> Result<Reservation, &'static str>;
-    pub fn commit(&mut self, res: Reservation, actual: u32);
-    pub fn release(&mut self, res: Reservation);
-}
-
-pub fn scrub_pii(input: &str) -> String;
+```sh
+cargo fmt --all -- --check
+cargo check --all-targets
+cargo clippy --all-targets -- -D warnings
+cargo test --all-targets
 ```
-
-## Tests
-
-```bash
-cargo test
-```
-
-All tests pass with zero external crates.
 
 ## License
 
