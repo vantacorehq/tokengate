@@ -134,12 +134,8 @@ fn find_email(bytes: &[u8], start: usize) -> Option<usize> {
         return None;
     }
     let mut at = None;
-    for (j, byte) in bytes
-        .iter()
-        .enumerate()
-        .take(bytes.len().min(start.saturating_add(80)))
-        .skip(start)
-    {
+    let end = bytes.len().min(start.saturating_add(80));
+    for (j, byte) in bytes.iter().enumerate().take(end).skip(start) {
         if *byte == b'@' {
             at = Some(j);
             break;
