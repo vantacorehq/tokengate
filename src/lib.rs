@@ -235,7 +235,7 @@ fn passes_luhn(digits: &[u8]) -> bool {
         sum += value;
         double = !double;
     }
-    sum % 10 == 0
+    sum.is_multiple_of(10)
 }
 
 fn find_cc(bytes: &[u8], start: usize) -> Option<usize> {
