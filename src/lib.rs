@@ -82,10 +82,7 @@ impl Gate {
             if entry.0 != res.window {
                 return;
             }
-            entry.2 = entry
-                .2
-                .saturating_sub(res.reserved)
-                .saturating_add(actual);
+            entry.2 = entry.2.saturating_sub(res.reserved).saturating_add(actual);
         }
     }
 
@@ -153,16 +150,16 @@ fn find_email(bytes: &[u8], start: usize) -> Option<usize> {
         return None;
     }
 
-    let at = (start..bytes.len().min(start.saturating_add(80)))
-        .find(|&index| bytes[index] == b'@')?;
+    let at =
+        (start..bytes.len().min(start.saturating_add(80))).find(|&index| bytes[index] == b'@')?;
     let local = &bytes[start..at];
     if local.is_empty()
         || local[0] == b'.'
         || local[local.len() - 1] == b'.'
         || local.windows(2).any(|pair| pair == b"..")
-        || !local.iter().all(|byte| {
-            byte.is_ascii_alphanumeric() || b"._%+-".contains(byte)
-        })
+        || !local
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._%+-".contains(byte))
     {
         return None;
     }
@@ -178,7 +175,9 @@ fn find_email(bytes: &[u8], start: usize) -> Option<usize> {
         || domain.starts_with(b".")
         || domain.ends_with(b".")
         || domain.windows(2).any(|pair| pair == b"..")
-        || domain.iter().any(|byte| !byte.is_ascii_alphanumeric() && *byte != b'.' && *byte != b'-')
+        || domain
+            .iter()
+            .any(|byte| !byte.is_ascii_alphanumeric() && *byte != b'.' && *byte != b'-')
     {
         return None;
     }
@@ -313,9 +312,18 @@ mod tests {
 
     #[test]
     fn stale_reservation_cannot_mutate_a_new_window() {
-        let mut gate = Gate::new(Limit { rpm: 2, tpm: 100, max_tokens_per_request: 100 });
-        gate.buckets.insert("u".to_string(), (now_ms() / 60_000, 1, 40));
-        let stale = Reservation { user: "u".to_string(), reserved: 30, window: now_ms() / 60_000 - 1 };
+        let mut gate = Gate::new(Limit {
+            rpm: 2,
+            tpm: 100,
+            max_tokens_per_request: 100,
+        });
+        gate.buckets
+            .insert("u".to_string(), (now_ms() / 60_000, 1, 40));
+        let stale = Reservation {
+            user: "u".to_string(),
+            reserved: 30,
+            window: now_ms() / 60_000 - 1,
+        };
         gate.release(stale);
         assert_eq!(gate.buckets.get("u").unwrap().1, 1);
         assert_eq!(gate.buckets.get("u").unwrap().2, 40);
@@ -323,7 +331,11 @@ mod tests {
 
     #[test]
     fn rejects_empty_user() {
-        let mut gate = Gate::new(Limit { rpm: 1, tpm: 10, max_tokens_per_request: 10 });
+        let mut gate = Gate::new(Limit {
+            rpm: 1,
+            tpm: 10,
+            max_tokens_per_request: 10,
+        });
         assert!(gate.reserve("  ", 1).is_err());
     }
 
