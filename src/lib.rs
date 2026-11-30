@@ -123,13 +123,13 @@ pub fn scrub_pii(input: &str) -> String {
             i = end;
             continue;
         }
-        if let Some(end) = find_phone(bytes, i) {
-            out.push_str("[REDACTED_PHONE]");
+        if let Some(end) = find_cc(bytes, i) {
+            out.push_str("[REDACTED_CC]");
             i = end;
             continue;
         }
-        if let Some(end) = find_cc(bytes, i) {
-            out.push_str("[REDACTED_CC]");
+        if let Some(end) = find_phone(bytes, i) {
+            out.push_str("[REDACTED_PHONE]");
             i = end;
             continue;
         }
@@ -146,66 +146,127 @@ pub fn scrub_pii(input: &str) -> String {
 }
 
 fn find_email(bytes: &[u8], start: usize) -> Option<usize> {
-    if start + 5 > bytes.len() {
+    if start >= bytes.len()
+        || (start > 0 && bytes[start - 1].is_ascii_alphanumeric())
+        || start + 5 > bytes.len()
+    {
         return None;
     }
-    let mut at = None;
-    let end = bytes.len().min(start.saturating_add(80));
-    for (j, byte) in bytes.iter().enumerate().take(end).skip(start) {
-        if *byte == b'@' {
-            at = Some(j);
-            break;
-        }
+
+    let at = (start..bytes.len().min(start.saturating_add(80)))
+        .find(|&index| bytes[index] == b'@')?;
+    let local = &bytes[start..at];
+    if local.is_empty()
+        || local[0] == b'.'
+        || local[local.len() - 1] == b'.'
+        || local.windows(2).any(|pair| pair == b"..")
+        || !local.iter().all(|byte| {
+            byte.is_ascii_alphanumeric() || b"._%+-".contains(byte)
+        })
+    {
+        return None;
     }
-    let at = at?;
-    if at > start && at + 2 < bytes.len() && bytes[at + 1].is_ascii_alphanumeric() {
-        let end = (at + 1..bytes.len().min(at + 40))
-            .find(|&j| !bytes[j].is_ascii_alphanumeric() && bytes[j] != b'.' && bytes[j] != b'-')
-            .unwrap_or(bytes.len());
-        if end > at + 2 {
-            return Some(end);
-        }
+
+    let domain_start = at + 1;
+    let end = (domain_start..bytes.len())
+        .find(|&index| {
+            !bytes[index].is_ascii_alphanumeric() && bytes[index] != b'.' && bytes[index] != b'-'
+        })
+        .unwrap_or(bytes.len());
+    let domain = &bytes[domain_start..end];
+    if !domain.contains(&b'.')
+        || domain.starts_with(b".")
+        || domain.ends_with(b".")
+        || domain.windows(2).any(|pair| pair == b"..")
+        || domain.iter().any(|byte| !byte.is_ascii_alphanumeric() && *byte != b'.' && *byte != b'-')
+    {
+        return None;
     }
-    None
+    let last_label = domain.rsplit(|byte| *byte == b'.').next()?;
+    if last_label.len() < 2 || !last_label.iter().all(u8::is_ascii_alphanumeric) {
+        return None;
+    }
+    Some(end)
 }
 
 fn find_phone(bytes: &[u8], start: usize) -> Option<usize> {
-    let mut digits = 0;
-    let mut j = start;
-    while j < bytes.len() && digits < 16 {
-        let b = bytes[j];
-        if b.is_ascii_digit() {
+    if start >= bytes.len()
+        || (start > 0 && bytes[start - 1].is_ascii_alphanumeric())
+        || !(bytes[start].is_ascii_digit()
+            || (bytes[start] == b'+' && bytes.get(start + 1).is_some_and(u8::is_ascii_digit)))
+    {
+        return None;
+    }
+    let mut digits = 0usize;
+    let mut index = start;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte.is_ascii_digit() {
             digits += 1;
-            j += 1;
-        } else if b == b' ' || b == b'-' || b == b'(' || b == b')' || b == b'+' {
-            j += 1;
+            if digits > 15 {
+                return None;
+            }
+            index += 1;
+        } else if matches!(byte, b' ' | b'-' | b'(' | b')' | b'+') {
+            index += 1;
         } else {
             break;
         }
     }
-    if digits >= 10 {
-        Some(j)
+    if (10..=15).contains(&digits)
+        && (index == bytes.len() || !bytes[index].is_ascii_alphanumeric())
+    {
+        Some(index)
     } else {
         None
     }
 }
 
+fn passes_luhn(digits: &[u8]) -> bool {
+    let mut sum = 0u32;
+    let mut double = false;
+    for digit in digits.iter().rev() {
+        let mut value = u32::from(*digit - b'0');
+        if double {
+            value *= 2;
+            if value > 9 {
+                value -= 9;
+            }
+        }
+        sum += value;
+        double = !double;
+    }
+    sum % 10 == 0
+}
+
 fn find_cc(bytes: &[u8], start: usize) -> Option<usize> {
-    let mut digits = 0;
-    let mut j = start;
-    while j < bytes.len() && digits < 20 {
-        let b = bytes[j];
-        if b.is_ascii_digit() {
-            digits += 1;
-            j += 1;
-        } else if b == b' ' || b == b'-' {
-            j += 1;
+    if start >= bytes.len()
+        || (start > 0 && bytes[start - 1].is_ascii_alphanumeric())
+        || !bytes[start].is_ascii_digit()
+    {
+        return None;
+    }
+    let mut digits = Vec::with_capacity(19);
+    let mut index = start;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte.is_ascii_digit() {
+            digits.push(byte);
+            if digits.len() > 19 {
+                return None;
+            }
+            index += 1;
+        } else if byte == b' ' || byte == b'-' {
+            index += 1;
         } else {
             break;
         }
     }
-    if (13..=19).contains(&digits) {
-        Some(j)
+    if (13..=19).contains(&digits.len())
+        && passes_luhn(&digits)
+        && (index == bytes.len() || !bytes[index].is_ascii_alphanumeric())
+    {
+        Some(index)
     } else {
         None
     }
@@ -226,6 +287,17 @@ mod tests {
     fn scrub_phone_and_cc() {
         let s = scrub_pii("call +1 (555) 123-4567 or use 4111111111111111");
         assert!(s.contains("[REDACTED_PHONE]") || s.contains("[REDACTED_CC]"));
+    }
+
+    #[test]
+    fn scrubber_handles_unicode_and_validates_card_checksum() {
+        let text = "привіт 🙂 contact alice@example.com, card 4111 1111 1111 1111";
+        let scrubbed = scrub_pii(text);
+        assert!(scrubbed.contains("привіт 🙂"));
+        assert!(scrubbed.contains("[REDACTED_EMAIL]"));
+        assert!(scrubbed.contains("[REDACTED_CC]"));
+        assert!(!scrubbed.contains("4111"));
+        assert_eq!(scrub_pii("order 1234567890123"), "order 1234567890123");
     }
 
     #[test]
