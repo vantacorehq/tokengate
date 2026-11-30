@@ -17,6 +17,7 @@ pub struct Limit {
 pub struct Reservation {
     user: String,
     reserved: u32,
+    window: u64,
 }
 
 /// The gate.
@@ -36,6 +37,9 @@ impl Gate {
 
     /// Reserve tokens. Returns error string on denial.
     pub fn reserve(&mut self, user: &str, estimated: u32) -> Result<Reservation, &'static str> {
+        if user.trim().is_empty() {
+            return Err("user must not be empty");
+        }
         if estimated > self.limit.max_tokens_per_request {
             return Err("exceeds max_tokens_per_request");
         }
@@ -64,26 +68,38 @@ impl Gate {
         Ok(Reservation {
             user: user.to_string(),
             reserved: estimated,
+            window,
         })
     }
 
     /// Commit actual usage (may be less or more than reserved).
     pub fn commit(&mut self, res: Reservation, actual: u32) {
-        if let Some(entry) = self.buckets.get_mut(&res.user) {
-            if actual > res.reserved {
-                entry.2 = entry.2.saturating_add(actual - res.reserved);
-            } else {
-                entry.2 = entry.2.saturating_sub(res.reserved - actual);
-            }
+        let current_window = now_ms() / 60_000;
+        if current_window != res.window {
+            return;
         }
-        let _ = res;
+        if let Some(entry) = self.buckets.get_mut(&res.user) {
+            if entry.0 != res.window {
+                return;
+            }
+            entry.2 = entry
+                .2
+                .saturating_sub(res.reserved)
+                .saturating_add(actual);
+        }
     }
 
     /// Release a reservation without usage.
     pub fn release(&mut self, res: Reservation) {
+        let current_window = now_ms() / 60_000;
+        if current_window != res.window {
+            return;
+        }
         if let Some(entry) = self.buckets.get_mut(&res.user) {
-            entry.1 = entry.1.saturating_sub(1);
-            entry.2 = entry.2.saturating_sub(res.reserved);
+            if entry.0 == res.window {
+                entry.1 = entry.1.saturating_sub(1);
+                entry.2 = entry.2.saturating_sub(res.reserved);
+            }
         }
     }
 }
@@ -221,6 +237,22 @@ mod tests {
         });
         let r = g.reserve("u1", 100).unwrap();
         g.commit(r, 80);
+    }
+
+    #[test]
+    fn stale_reservation_cannot_mutate_a_new_window() {
+        let mut gate = Gate::new(Limit { rpm: 2, tpm: 100, max_tokens_per_request: 100 });
+        gate.buckets.insert("u".to_string(), (now_ms() / 60_000, 1, 40));
+        let stale = Reservation { user: "u".to_string(), reserved: 30, window: now_ms() / 60_000 - 1 };
+        gate.release(stale);
+        assert_eq!(gate.buckets.get("u").unwrap().1, 1);
+        assert_eq!(gate.buckets.get("u").unwrap().2, 40);
+    }
+
+    #[test]
+    fn rejects_empty_user() {
+        let mut gate = Gate::new(Limit { rpm: 1, tpm: 10, max_tokens_per_request: 10 });
+        assert!(gate.reserve("  ", 1).is_err());
     }
 
     #[test]
