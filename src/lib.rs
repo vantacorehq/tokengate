@@ -212,6 +212,9 @@ fn find_phone(bytes: &[u8], start: usize) -> Option<usize> {
             break;
         }
     }
+    while index > start && matches!(bytes[index - 1], b' ' | b'-' | b'(' | b')' | b'+') {
+        index -= 1;
+    }
     if (10..=15).contains(&digits)
         && (index == bytes.len() || !bytes[index].is_ascii_alphanumeric())
     {
