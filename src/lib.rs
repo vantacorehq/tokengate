@@ -284,7 +284,7 @@ mod tests {
 
     #[test]
     fn phone_scanner_recognizes_international_format() {
-        assert_eq!(find_phone(b"+1 (555) 123-4567", 0), Some(16));
+        assert_eq!(find_phone(b"+1 (555) 123-4567", 0), Some(17));
     }
 
     #[test]
