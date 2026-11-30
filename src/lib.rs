@@ -285,7 +285,8 @@ mod tests {
     #[test]
     fn scrub_phone_and_cc() {
         let s = scrub_pii("call +1 (555) 123-4567 or use 4111111111111111");
-        assert!(s.contains("[REDACTED_PHONE]") || s.contains("[REDACTED_CC]"));
+        assert!(s.contains("[REDACTED_PHONE]"));
+        assert!(s.contains("[REDACTED_CC]"));
     }
 
     #[test]
