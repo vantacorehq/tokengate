@@ -2,7 +2,7 @@
 //! Token accounting, rate limits, PII scrubbing. Zero dependencies.
 
 use std::collections::HashMap;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 /// Rate and budget limits.
 #[derive(Debug, Clone, Copy)]
@@ -25,6 +25,8 @@ pub struct Gate {
     limit: Limit,
     /// user → (window_start_ms, request_count, token_count)
     buckets: HashMap<String, (u64, u32, u32)>,
+    window_started: Instant,
+    current_window: u64,
 }
 
 impl Gate {
@@ -32,7 +34,18 @@ impl Gate {
         Self {
             limit,
             buckets: HashMap::new(),
+            window_started: Instant::now(),
+            current_window: 0,
         }
+    }
+
+    fn advance_window(&mut self) -> u64 {
+        let window = self.window_started.elapsed().as_secs() / 60;
+        if window != self.current_window {
+            self.buckets.clear();
+            self.current_window = window;
+        }
+        window
     }
 
     /// Reserve tokens. Returns error string on denial.
@@ -44,8 +57,7 @@ impl Gate {
             return Err("exceeds max_tokens_per_request");
         }
 
-        let now = now_ms();
-        let window = now / 60_000; // 1-minute windows
+        let window = self.advance_window(); // monotonic fixed 1-minute windows
 
         let entry = self
             .buckets
@@ -74,7 +86,7 @@ impl Gate {
 
     /// Commit actual usage (may be less or more than reserved).
     pub fn commit(&mut self, res: Reservation, actual: u32) {
-        let current_window = now_ms() / 60_000;
+        let current_window = self.advance_window();
         if current_window != res.window {
             return;
         }
@@ -99,13 +111,6 @@ impl Gate {
             }
         }
     }
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis().min(u128::from(u64::MAX)) as u64)
-        .unwrap_or(0)
 }
 
 /// Redact common PII patterns. Pure string scanning, no regex crate.
@@ -328,12 +333,11 @@ mod tests {
             tpm: 100,
             max_tokens_per_request: 100,
         });
-        gate.buckets
-            .insert("u".to_string(), (now_ms() / 60_000, 1, 40));
+        gate.buckets.insert("u".to_string(), (0, 1, 40));
         let stale = Reservation {
             user: "u".to_string(),
             reserved: 30,
-            window: now_ms() / 60_000 - 1,
+            window: 1,
         };
         gate.release(stale);
         assert_eq!(gate.buckets.get("u").unwrap().1, 1);
