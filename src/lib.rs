@@ -100,7 +100,7 @@ impl Gate {
 
     /// Release a reservation without usage.
     pub fn release(&mut self, res: Reservation) {
-        let current_window = now_ms() / 60_000;
+        let current_window = self.advance_window();
         if current_window != res.window {
             return;
         }
