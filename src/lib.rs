@@ -15,7 +15,6 @@ pub struct Limit {
 /// A reservation that must be committed or released.
 #[derive(Debug)]
 pub struct Reservation {
-    id: u64,
     user: String,
     reserved: u32,
 }
@@ -25,7 +24,6 @@ pub struct Gate {
     limit: Limit,
     /// user → (window_start_ms, request_count, token_count)
     buckets: HashMap<String, (u64, u32, u32)>,
-    next_id: u64,
 }
 
 impl Gate {
@@ -33,7 +31,6 @@ impl Gate {
         Self {
             limit,
             buckets: HashMap::new(),
-            next_id: 1,
         }
     }
 
@@ -57,18 +54,14 @@ impl Gate {
         if entry.1 >= self.limit.rpm {
             return Err("rpm exceeded");
         }
-        if entry.2 + estimated > self.limit.tpm {
+        if entry.2.saturating_add(estimated) > self.limit.tpm {
             return Err("tpm exceeded");
         }
 
-        entry.1 += 1;
-        entry.2 += estimated;
-
-        let id = self.next_id;
-        self.next_id += 1;
+        entry.1 = entry.1.saturating_add(1);
+        entry.2 = entry.2.saturating_add(estimated);
 
         Ok(Reservation {
-            id,
             user: user.to_string(),
             reserved: estimated,
         })
@@ -98,7 +91,7 @@ impl Gate {
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
+        .map(|d| d.as_millis().min(u128::from(u64::MAX)) as u64)
         .unwrap_or(0)
 }
 
@@ -141,8 +134,8 @@ fn find_email(bytes: &[u8], start: usize) -> Option<usize> {
         return None;
     }
     let mut at = None;
-    for j in start..bytes.len().min(start + 80) {
-        if bytes[j] == b'@' {
+    for (j, byte) in bytes.iter().enumerate().take(bytes.len().min(start.saturating_add(80))).skip(start) {
+        if *byte == b'@' {
             at = Some(j);
             break;
         }
