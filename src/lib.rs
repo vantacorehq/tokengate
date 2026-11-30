@@ -46,7 +46,10 @@ impl Gate {
         let now = now_ms();
         let window = now / 60_000; // 1-minute windows
 
-        let entry = self.buckets.entry(user.to_string()).or_insert((window, 0, 0));
+        let entry = self
+            .buckets
+            .entry(user.to_string())
+            .or_insert((window, 0, 0));
         if entry.0 != window {
             *entry = (window, 0, 0);
         }
