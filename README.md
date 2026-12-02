@@ -20,7 +20,7 @@ Zero runtime dependencies. No model-provider integration, network server, persis
 - State is process-local. Multiple instances do not coordinate quotas.
 - PII detection is heuristic, not a compliance-grade DLP system. It can miss unusual formats and may redact ordinary digit sequences that resemble phone numbers. Do not use it as the only protection for sensitive data.
 
-A reservation committed after its 60-second window expires is ignored because its accounting bucket has already been discarded. If actual usage exceeds the reservation, the overage is recorded; subsequent reservations are denied once the TPM limit is reached.
+A reservation committed after its 60-second window expires is charged to the current window's TPM usage so long-running requests are not silently omitted. Its RPM count remains attributed to the window in which it was reserved. If actual usage exceeds the reservation, the overage is recorded; subsequent reservations are denied once the TPM limit is reached.
 
 ## Quick start
 
