@@ -88,6 +88,17 @@ impl Gate {
     pub fn commit(&mut self, res: Reservation, actual: u32) {
         let current_window = self.advance_window();
         if current_window != res.window {
+            // The reservation's window has already been evicted. Preserve
+            // actual usage in the current window instead of silently dropping
+            // it, which would let long-running requests bypass TPM accounting.
+            let entry = self
+                .buckets
+                .entry(res.user)
+                .or_insert((current_window, 0, 0));
+            if entry.0 != current_window {
+                *entry = (current_window, 0, 0);
+            }
+            entry.2 = entry.2.saturating_add(actual);
             return;
         }
         if let Some(entry) = self.buckets.get_mut(&res.user) {
@@ -342,6 +353,27 @@ mod tests {
         gate.release(stale);
         assert_eq!(gate.buckets.get("u").unwrap().1, 1);
         assert_eq!(gate.buckets.get("u").unwrap().2, 40);
+    }
+
+    #[test]
+    fn late_commit_is_charged_to_the_current_window() {
+        let mut gate = Gate::new(Limit {
+            rpm: 5,
+            tpm: 100,
+            max_tokens_per_request: 100,
+        });
+        let reservation = gate.reserve("u", 30).unwrap();
+
+        // Simulate a request that starts in one minute and finishes after
+        // the old window has expired.
+        gate.window_started = Instant::now() - std::time::Duration::from_secs(120);
+        gate.commit(reservation, 80);
+
+        let bucket = gate.buckets.get("u").unwrap();
+        assert_eq!(bucket.0, 2);
+        assert_eq!(bucket.1, 0);
+        assert_eq!(bucket.2, 80);
+        assert!(gate.reserve("u", 30).is_err());
     }
 
     #[test]
