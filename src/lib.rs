@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 const DEFAULT_MAX_TRACKED_USERS: usize = 100_000;
+const MAX_USER_ID_BYTES: usize = 256;
 
 /// Rate and budget limits.
 #[derive(Debug, Clone, Copy)]
@@ -65,6 +66,9 @@ impl Gate {
     pub fn reserve(&mut self, user: &str, estimated: u32) -> Result<Reservation, &'static str> {
         if user.trim().is_empty() {
             return Err("user must not be empty");
+        }
+        if user.len() > MAX_USER_ID_BYTES {
+            return Err("user id too long");
         }
         if estimated > self.limit.max_tokens_per_request {
             return Err("exceeds max_tokens_per_request");
@@ -453,6 +457,16 @@ mod tests {
             gate.reserve("first", 1),
             Err("tracked user capacity reached")
         ));
+    }
+
+    #[test]
+    fn rejects_oversized_user_id() {
+        let mut gate = Gate::new(Limit {
+            rpm: 10,
+            tpm: 100,
+            max_tokens_per_request: 100,
+        });
+        assert!(matches!(gate.reserve(&"u".repeat(MAX_USER_ID_BYTES + 1), 1), Err("user id too long")));
     }
 
     #[test]
