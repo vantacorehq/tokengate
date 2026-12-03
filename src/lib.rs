@@ -4,6 +4,8 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
+const DEFAULT_MAX_TRACKED_USERS: usize = 100_000;
+
 /// Rate and budget limits.
 #[derive(Debug, Clone, Copy)]
 pub struct Limit {
@@ -27,15 +29,23 @@ pub struct Gate {
     buckets: HashMap<String, (u64, u32, u32)>,
     window_started: Instant,
     current_window: u64,
+    max_tracked_users: usize,
 }
 
 impl Gate {
     pub fn new(limit: Limit) -> Self {
+        Self::with_max_tracked_users(limit, DEFAULT_MAX_TRACKED_USERS)
+    }
+
+    /// Construct a gate with an explicit bound on distinct user buckets.
+    /// Buckets are retained until the next minute window.
+    pub fn with_max_tracked_users(limit: Limit, max_tracked_users: usize) -> Self {
         Self {
             limit,
             buckets: HashMap::new(),
             window_started: Instant::now(),
             current_window: 0,
+            max_tracked_users,
         }
     }
 
@@ -58,6 +68,10 @@ impl Gate {
         }
 
         let window = self.advance_window(); // monotonic fixed 1-minute windows
+
+        if !self.buckets.contains_key(user) && self.buckets.len() >= self.max_tracked_users {
+            return Err("tracked user capacity reached");
+        }
 
         let entry = self
             .buckets
@@ -374,6 +388,20 @@ mod tests {
         assert_eq!(bucket.1, 0);
         assert_eq!(bucket.2, 80);
         assert!(gate.reserve("u", 30).is_err());
+    }
+
+    #[test]
+    fn distinct_user_buckets_are_bounded() {
+        let mut gate = Gate::with_max_tracked_users(Limit { rpm: 10, tpm: 100, max_tokens_per_request: 100 }, 1);
+        assert!(gate.reserve("first", 1).is_ok());
+        assert!(matches!(gate.reserve("second", 1), Err("tracked user capacity reached")));
+        assert!(gate.reserve("first", 1).is_ok());
+    }
+
+    #[test]
+    fn zero_user_capacity_rejects_every_user() {
+        let mut gate = Gate::with_max_tracked_users(Limit { rpm: 10, tpm: 100, max_tokens_per_request: 100 }, 0);
+        assert!(matches!(gate.reserve("first", 1), Err("tracked user capacity reached")));
     }
 
     #[test]
