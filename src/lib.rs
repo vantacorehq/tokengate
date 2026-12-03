@@ -466,7 +466,10 @@ mod tests {
             tpm: 100,
             max_tokens_per_request: 100,
         });
-        assert!(matches!(gate.reserve(&"u".repeat(MAX_USER_ID_BYTES + 1), 1), Err("user id too long")));
+        assert!(matches!(
+            gate.reserve(&"u".repeat(MAX_USER_ID_BYTES + 1), 1),
+            Err("user id too long")
+        ));
     }
 
     #[test]
