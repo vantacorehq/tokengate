@@ -30,6 +30,7 @@ pub struct Gate {
     window_started: Instant,
     current_window: u64,
     max_tracked_users: usize,
+    overflow_tpm: u32,
 }
 
 impl Gate {
@@ -46,6 +47,7 @@ impl Gate {
             window_started: Instant::now(),
             current_window: 0,
             max_tracked_users,
+            overflow_tpm: 0,
         }
     }
 
@@ -53,6 +55,7 @@ impl Gate {
         let window = self.window_started.elapsed().as_secs() / 60;
         if window != self.current_window {
             self.buckets.clear();
+            self.overflow_tpm = 0;
             self.current_window = window;
         }
         window
@@ -84,7 +87,7 @@ impl Gate {
         if entry.1 >= self.limit.rpm {
             return Err("rpm exceeded");
         }
-        if entry.2.saturating_add(estimated) > self.limit.tpm {
+        if entry.2.saturating_add(estimated).saturating_add(self.overflow_tpm) > self.limit.tpm {
             return Err("tpm exceeded");
         }
 
@@ -105,14 +108,19 @@ impl Gate {
             // The reservation's window has already been evicted. Preserve
             // actual usage in the current window instead of silently dropping
             // it, which would let long-running requests bypass TPM accounting.
-            let entry = self
-                .buckets
-                .entry(res.user)
-                .or_insert((current_window, 0, 0));
-            if entry.0 != current_window {
-                *entry = (current_window, 0, 0);
+            if let Some(entry) = self.buckets.get_mut(&res.user) {
+                if entry.0 == current_window {
+                    entry.2 = entry.2.saturating_add(actual);
+                    return;
+                }
             }
-            entry.2 = entry.2.saturating_add(actual);
+            if self.buckets.len() < self.max_tracked_users {
+                self.buckets.insert(res.user, (current_window, 0, actual));
+            } else {
+                // Keep late usage bounded; this conservative shared charge
+                // blocks reservations when un-attributable usage consumes TPM.
+                self.overflow_tpm = self.overflow_tpm.saturating_add(actual);
+            }
             return;
         }
         if let Some(entry) = self.buckets.get_mut(&res.user) {
@@ -396,6 +404,17 @@ mod tests {
         assert!(gate.reserve("first", 1).is_ok());
         assert!(matches!(gate.reserve("second", 1), Err("tracked user capacity reached")));
         assert!(gate.reserve("first", 1).is_ok());
+    }
+
+    #[test]
+    fn late_commits_cannot_bypass_user_bucket_bound() {
+        let mut gate = Gate::with_max_tracked_users(Limit { rpm: 10, tpm: 100, max_tokens_per_request: 100 }, 1);
+        let late = gate.reserve("late-user", 10).unwrap();
+        gate.window_started = Instant::now() - std::time::Duration::from_secs(120);
+        assert!(gate.reserve("current-user", 10).is_ok());
+        gate.commit(late, 80);
+        assert_eq!(gate.overflow_tpm, 80);
+        assert!(gate.reserve("current-user", 11).is_err());
     }
 
     #[test]
