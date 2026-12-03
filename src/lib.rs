@@ -87,7 +87,12 @@ impl Gate {
         if entry.1 >= self.limit.rpm {
             return Err("rpm exceeded");
         }
-        if entry.2.saturating_add(estimated).saturating_add(self.overflow_tpm) > self.limit.tpm {
+        if entry
+            .2
+            .saturating_add(estimated)
+            .saturating_add(self.overflow_tpm)
+            > self.limit.tpm
+        {
             return Err("tpm exceeded");
         }
 
@@ -400,15 +405,32 @@ mod tests {
 
     #[test]
     fn distinct_user_buckets_are_bounded() {
-        let mut gate = Gate::with_max_tracked_users(Limit { rpm: 10, tpm: 100, max_tokens_per_request: 100 }, 1);
+        let mut gate = Gate::with_max_tracked_users(
+            Limit {
+                rpm: 10,
+                tpm: 100,
+                max_tokens_per_request: 100,
+            },
+            1,
+        );
         assert!(gate.reserve("first", 1).is_ok());
-        assert!(matches!(gate.reserve("second", 1), Err("tracked user capacity reached")));
+        assert!(matches!(
+            gate.reserve("second", 1),
+            Err("tracked user capacity reached")
+        ));
         assert!(gate.reserve("first", 1).is_ok());
     }
 
     #[test]
     fn late_commits_cannot_bypass_user_bucket_bound() {
-        let mut gate = Gate::with_max_tracked_users(Limit { rpm: 10, tpm: 100, max_tokens_per_request: 100 }, 1);
+        let mut gate = Gate::with_max_tracked_users(
+            Limit {
+                rpm: 10,
+                tpm: 100,
+                max_tokens_per_request: 100,
+            },
+            1,
+        );
         let late = gate.reserve("late-user", 10).unwrap();
         gate.window_started = Instant::now() - std::time::Duration::from_secs(120);
         assert!(gate.reserve("current-user", 10).is_ok());
@@ -419,8 +441,18 @@ mod tests {
 
     #[test]
     fn zero_user_capacity_rejects_every_user() {
-        let mut gate = Gate::with_max_tracked_users(Limit { rpm: 10, tpm: 100, max_tokens_per_request: 100 }, 0);
-        assert!(matches!(gate.reserve("first", 1), Err("tracked user capacity reached")));
+        let mut gate = Gate::with_max_tracked_users(
+            Limit {
+                rpm: 10,
+                tpm: 100,
+                max_tokens_per_request: 100,
+            },
+            0,
+        );
+        assert!(matches!(
+            gate.reserve("first", 1),
+            Err("tracked user capacity reached")
+        ));
     }
 
     #[test]
