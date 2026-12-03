@@ -295,15 +295,17 @@ fn find_cc(bytes: &[u8], start: usize) -> Option<usize> {
     {
         return None;
     }
-    let mut digits = Vec::with_capacity(19);
+    let mut digits = [0u8; 19];
+    let mut digit_count = 0usize;
     let mut index = start;
     while index < bytes.len() {
         let byte = bytes[index];
         if byte.is_ascii_digit() {
-            digits.push(byte);
-            if digits.len() > 19 {
+            if digit_count == digits.len() {
                 return None;
             }
+            digits[digit_count] = byte;
+            digit_count += 1;
             index += 1;
         } else if byte == b' ' || byte == b'-' {
             index += 1;
@@ -311,8 +313,8 @@ fn find_cc(bytes: &[u8], start: usize) -> Option<usize> {
             break;
         }
     }
-    if (13..=19).contains(&digits.len())
-        && passes_luhn(&digits)
+    if (13..=19).contains(&digit_count)
+        && passes_luhn(&digits[..digit_count])
         && (index == bytes.len() || !bytes[index].is_ascii_alphanumeric())
     {
         Some(index)
