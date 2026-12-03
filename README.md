@@ -9,6 +9,7 @@ Zero runtime dependencies. No model-provider integration, network server, persis
 - Per-user request-per-minute (RPM) and token-per-minute (TPM) limits
 - Reservation flow: reserve an estimated token count, then commit actual usage or release the reservation
 - Monotonic fixed 60-second windows; old user buckets are cleared when the window advances
+- Bounded per-window user tracking: 100,000 distinct users by default, configurable with `Gate::with_max_tracked_users`
 - Heuristic redaction for common email addresses, phone-number formats, and Luhn-valid 13–19 digit card numbers
 - No regex crate or other runtime dependency
 
